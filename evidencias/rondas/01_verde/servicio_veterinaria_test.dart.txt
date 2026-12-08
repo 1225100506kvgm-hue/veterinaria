@@ -1,0 +1,18 @@
+import 'package:veterinaria/logica/resultado_cita.dart';
+import 'package:veterinaria/logica/servicio_veterinaria.dart';
+import 'package:veterinaria/modelos/tipo_servicio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+int hora(int h, [int m = 0]) => h * 60 + m;
+
+void main() {
+  test('R1: agendar una cita la guarda', () {
+    final vet = ServicioVeterinaria();
+
+    final resultado =
+        vet.agendar('Firulais', 'Ana', hora(10), [TipoServicio.consulta]);
+
+    expect(resultado, ResultadoCita.agendada);
+    expect(vet.citas.length, 1);
+  });
+}

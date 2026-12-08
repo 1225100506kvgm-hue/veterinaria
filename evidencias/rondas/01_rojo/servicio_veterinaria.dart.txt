@@ -1,0 +1,21 @@
+import '../modelos/cita.dart';
+import '../modelos/tipo_servicio.dart';
+import 'resultado_cita.dart';
+
+class ServicioVeterinaria {
+  static const int apertura = 9 * 60;
+  static const int cierre = 18 * 60;
+  static const int duracion = 30;
+
+  final List<Cita> citas = [];
+  int _siguienteId = 1;
+
+  ResultadoCita agendar(
+    String mascota,
+    String dueno,
+    int inicio,
+    List<TipoServicio> servicios,
+  ) {
+    return ResultadoCita.horarioOcupado;
+  }
+}

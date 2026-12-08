@@ -1,0 +1,65 @@
+import 'package:veterinaria/logica/resultado_cita.dart';
+import 'package:veterinaria/logica/servicio_veterinaria.dart';
+import 'package:veterinaria/modelos/tipo_servicio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+int hora(int h, [int m = 0]) => h * 60 + m;
+
+void main() {
+  test('R1: agendar una cita la guarda', () {
+    final vet = ServicioVeterinaria();
+
+    final resultado =
+        vet.agendar('Firulais', 'Ana', hora(10), [TipoServicio.consulta]);
+
+    expect(resultado, ResultadoCita.agendada);
+    expect(vet.citas.length, 1);
+  });
+
+  test('R2: no se agenda sin nombre de mascota o de dueno', () {
+    final vet = ServicioVeterinaria();
+
+    expect(vet.agendar('  ', 'Ana', hora(10), [TipoServicio.consulta]),
+        ResultadoCita.datosIncompletos);
+    expect(vet.agendar('Firulais', '', hora(10), [TipoServicio.consulta]),
+        ResultadoCita.datosIncompletos);
+    expect(vet.citas, isEmpty);
+  });
+
+  test('R2: no se agenda sin servicios', () {
+    final vet = ServicioVeterinaria();
+
+    final resultado = vet.agendar('Firulais', 'Ana', hora(10), []);
+
+    expect(resultado, ResultadoCita.datosIncompletos);
+  });
+
+  test('R3: no se agenda antes de abrir', () {
+    final vet = ServicioVeterinaria();
+
+    final resultado =
+        vet.agendar('Firulais', 'Ana', hora(8), [TipoServicio.consulta]);
+
+    expect(resultado, ResultadoCita.fueraDeHorario);
+  });
+
+  test('R3: la cita no puede terminar despues del cierre', () {
+    final vet = ServicioVeterinaria();
+
+    final resultado =
+        vet.agendar('Firulais', 'Ana', hora(17, 45), [TipoServicio.consulta]);
+
+    expect(resultado, ResultadoCita.fueraDeHorario);
+  });
+
+  test('R4: dos citas no se pueden empalmar', () {
+    final vet = ServicioVeterinaria();
+    vet.agendar('Firulais', 'Ana', hora(10), [TipoServicio.consulta]);
+
+    final resultado =
+        vet.agendar('Michi', 'Luis', hora(10, 15), [TipoServicio.bano]);
+
+    expect(resultado, ResultadoCita.horarioOcupado);
+    expect(vet.citas.length, 1);
+  });
+}
