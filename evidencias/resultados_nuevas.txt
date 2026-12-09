@@ -1,0 +1,14 @@
+10_rojo: ROJO
+10_verde: VERDE
+11_rojo: ROJO
+11_verde: VERDE
+12_rojo: ROJO
+12_verde: VERDE
+13_rojo: ROJO
+13_verde: VERDE
+14_rojo: ROJO
+14_verde: VERDE
+15_rojo: ROJO
+15_verde: VERDE
+16_rojo: ROJO
+16_verde: VERDE

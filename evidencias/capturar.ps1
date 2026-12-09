@@ -1,6 +1,10 @@
 # Corre cada ronda (rojo y verde) y toma la captura de la ventana donde se ejecuta.
 param([string]$solo)  # opcional: repetir una sola ronda, ej. 04_rojo
 $ErrorActionPreference = 'Stop'
+
+# Desactivado: copiaba el codigo de las rondas 1 a 9 encima del actual.
+Write-Host 'Este script ya no se usa. Para las rondas nuevas corre capturar_nuevas.bat'
+exit
 $evid = $PSScriptRoot
 $proy = Split-Path $evid -Parent
 Set-Location $proy

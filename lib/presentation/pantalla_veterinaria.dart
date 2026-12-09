@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../logica/resultado_cancelacion.dart';
 import '../logica/resultado_cita.dart';
 import '../logica/servicio_veterinaria.dart';
+import '../modelos/cita.dart';
 import '../modelos/tipo_servicio.dart';
 import 'formato.dart';
 import 'tema.dart';
@@ -18,10 +20,10 @@ class PantallaDueno extends StatefulWidget {
 
 class _PantallaDuenoState extends State<PantallaDueno> {
   static const _iconos = {
-    TipoServicio.consulta: Icons.medical_services,
-    TipoServicio.vacuna: Icons.vaccines,
-    TipoServicio.bano: Icons.shower,
-    TipoServicio.desparasitacion: Icons.medication,
+    'consulta': Icons.medical_services,
+    'vacuna': Icons.vaccines,
+    'bano': Icons.shower,
+    'desparasitacion': Icons.medication,
   };
 
   final _nombre = TextEditingController();
@@ -30,6 +32,7 @@ class _PantallaDuenoState extends State<PantallaDueno> {
   String? _dueno;
   int? _inicio;
   bool _urgencia = false;
+  DateTime _fecha = soloDia(DateTime.now());
   int _seccion = 0;
 
   @override
@@ -47,13 +50,9 @@ class _PantallaDuenoState extends State<PantallaDueno> {
       );
   }
 
-  /// Solo para pintar los botones; la regla la valida el servicio.
-  bool _estaLibre(int inicio) {
-    if (_urgencia) return true;
-    return !widget.vet.citas.any(
-      (c) => (inicio - c.inicio).abs() < ServicioVeterinaria.duracion,
-    );
-  }
+  List<int> get _horas => _urgencia
+      ? widget.vet.horasUrgencia(_fecha, ahora: DateTime.now())
+      : widget.vet.horasDisponibles(_fecha, ahora: DateTime.now());
 
   void _entrar() {
     final nombre = _nombre.text.trim();
@@ -65,20 +64,35 @@ class _PantallaDuenoState extends State<PantallaDueno> {
     setState(() => _dueno = nombre);
   }
 
-  void _agendar() {
+  ResultadoCita _guardar(int inicio) => widget.vet.agendar(
+        _mascota.text.trim(),
+        _dueno!,
+        inicio,
+        _elegidos.toList(),
+        urgencia: _urgencia,
+        fecha: _fecha,
+        ahora: DateTime.now(),
+      );
+
+  Future<void> _agendar() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    final inicio = _inicio!;
-    final resultado = widget.vet.agendar(
-      _mascota.text.trim(),
-      _dueno!,
-      inicio,
-      _elegidos.toList(),
-      urgencia: _urgencia,
-    );
+    var inicio = _inicio!;
+    var resultado = _guardar(inicio);
+
+    if (resultado == ResultadoCita.urgenciaOcupada) {
+      final siguiente = widget.vet.siguienteHoraUrgencia(_fecha, inicio);
+      final acepta = await _ofrecer(inicio, siguiente);
+      if (!acepta || siguiente == null || !mounted) return;
+      inicio = siguiente;
+      resultado = _guardar(inicio);
+    }
+
     if (resultado != ResultadoCita.agendada) {
       _avisar(switch (resultado) {
         ResultadoCita.datosIncompletos => 'Falta la mascota o el servicio',
-        ResultadoCita.fueraDeHorario => 'Se atiende de 09:00 a 18:00',
+        ResultadoCita.fueraDeHorario => 'A esa hora está cerrado',
+        ResultadoCita.horarioCerrado => 'El veterinario cerró ese horario',
+        ResultadoCita.fechaPasada => 'Esa hora ya pasó',
         _ => 'Ese horario ya está ocupado',
       });
       return;
@@ -90,7 +104,72 @@ class _PantallaDuenoState extends State<PantallaDueno> {
       _urgencia = false;
       _seccion = 1;
     });
-    _avisar('¡Listo! Los esperamos a las ${formatoHora(inicio)}');
+    _avisar(
+      '¡Listo! Los esperamos el ${formatoFecha(_fecha)} '
+      'a las ${formatoHora(inicio)}',
+    );
+  }
+
+  /// Aviso cuando otra urgencia ya ganó esa hora.
+  Future<bool> _ofrecer(int pedida, int? siguiente) async {
+    final alternativa = siguiente == null
+        ? 'y ya no quedan horas ese día.'
+        : 'pero te podemos atender a las ${formatoHora(siguiente)}.';
+    final acepta = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogo) => AlertDialog(
+        icon: const Icon(Icons.emergency, color: coral, size: 40),
+        title: const Text('Horario no disponible'),
+        content: Text(
+          'No podemos atenderte a las ${formatoHora(pedida)}, $alternativa',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogo, false),
+            child: const Text('Cancelar'),
+          ),
+          if (siguiente != null)
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogo, true),
+              child: const Text('Aceptar y agendar'),
+            ),
+        ],
+      ),
+    );
+    return acepta ?? false;
+  }
+
+  Future<void> _cancelar(Cita cita) async {
+    final seguro = await showDialog<bool>(
+      context: context,
+      builder: (dialogo) => AlertDialog(
+        title: const Text('¿Cancelar la cita?'),
+        content: Text(
+          '${cita.mascota} · ${formatoFecha(cita.fecha)} '
+          'a las ${formatoHora(cita.inicio)}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogo, false),
+            child: const Text('No'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogo, true),
+            child: const Text('Sí, cancelar'),
+          ),
+        ],
+      ),
+    );
+    if (seguro != true || !mounted) return;
+
+    final resultado = widget.vet.cancelar(cita.id);
+    setState(() {});
+    _avisar(
+      resultado == ResultadoCancelacion.cancelada
+          ? 'Cita cancelada'
+          : 'Esa cita ya no se puede cancelar',
+    );
   }
 
   @override
@@ -164,9 +243,8 @@ class _PantallaDuenoState extends State<PantallaDueno> {
       );
 
   Widget _reserva() {
-    // Las urgencias se reciben aunque sea fuera del horario normal
-    final desde = _urgencia ? 7 * 60 : ServicioVeterinaria.apertura;
-    final hasta = _urgencia ? 22 * 60 : ServicioVeterinaria.cierre;
+    final horas = _horas;
+    final hoy = soloDia(DateTime.now());
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -183,12 +261,14 @@ class _PantallaDuenoState extends State<PantallaDueno> {
         ),
         const SizedBox(height: 24),
         _titulo('¿Qué necesita?'),
+        if (widget.vet.catalogo.isEmpty)
+          const Text('Por ahora no hay servicios disponibles'),
         LayoutBuilder(
           builder: (context, limites) => Wrap(
             spacing: 12,
             runSpacing: 12,
             children: [
-              for (final s in TipoServicio.values)
+              for (final s in widget.vet.catalogo)
                 SizedBox(
                   width: (limites.maxWidth - 12) / 2,
                   child: _tarjetaServicio(s),
@@ -212,12 +292,31 @@ class _PantallaDuenoState extends State<PantallaDueno> {
           ),
         ),
         const SizedBox(height: 24),
-        _titulo('Elige la hora'),
+        _titulo('Elige el día'),
+        Container(
+          decoration: caja(),
+          child: CalendarDatePicker(
+            initialDate: _fecha,
+            firstDate: hoy,
+            lastDate: hoy.add(const Duration(days: 90)),
+            onDateChanged: (fecha) => setState(() {
+              _fecha = soloDia(fecha);
+              _inicio = null;
+            }),
+          ),
+        ),
+        const SizedBox(height: 24),
+        _titulo('Elige la hora · ${formatoFecha(_fecha)}'),
+        if (horas.isEmpty)
+          const Text(
+            'No hay horas libres ese día, elige otro',
+            style: TextStyle(color: textoSuave),
+          ),
         Wrap(
           spacing: 8,
           runSpacing: 4,
           children: [
-            for (var m = desde; m < hasta; m += ServicioVeterinaria.duracion)
+            for (final m in horas)
               ChoiceChip(
                 label: Text(formatoHora(m)),
                 showCheckmark: false,
@@ -226,9 +325,7 @@ class _PantallaDuenoState extends State<PantallaDueno> {
                   color: _inicio == m ? Colors.white : null,
                 ),
                 selected: _inicio == m,
-                onSelected: _estaLibre(m)
-                    ? (_) => setState(() => _inicio = m)
-                    : null,
+                onSelected: (_) => setState(() => _inicio = m),
               ),
           ],
         ),
@@ -251,7 +348,11 @@ class _PantallaDuenoState extends State<PantallaDueno> {
           children: [
             Row(
               children: [
-                Icon(_iconos[servicio], color: verde, size: 30),
+                Icon(
+                  _iconos[servicio.clave] ?? Icons.pets,
+                  color: verde,
+                  size: 30,
+                ),
                 const Spacer(),
                 Icon(
                   elegido ? Icons.check_circle : Icons.circle_outlined,
@@ -281,8 +382,8 @@ class _PantallaDuenoState extends State<PantallaDueno> {
     final listo = _mascota.text.trim().isNotEmpty &&
         _elegidos.isNotEmpty &&
         _inicio != null;
-    final conDescuento = _elegidos.contains(TipoServicio.vacuna) &&
-        _elegidos.contains(TipoServicio.consulta);
+    final conDescuento = _elegidos.any((s) => s.clave == 'vacuna') &&
+        _elegidos.any((s) => s.clave == 'consulta');
     final total = widget.vet.calcularTotal(_elegidos.toList()) +
         (_urgencia ? 150 : 0);
 
@@ -307,7 +408,7 @@ class _PantallaDuenoState extends State<PantallaDueno> {
                   conDescuento
                       ? 'Consulta a mitad de precio'
                       : listo
-                          ? 'A las ${formatoHora(_inicio!)}'
+                          ? '${formatoFecha(_fecha)} · ${formatoHora(_inicio!)}'
                           : 'Completa los datos',
                   style: const TextStyle(color: textoSuave),
                 ),
@@ -327,7 +428,10 @@ class _PantallaDuenoState extends State<PantallaDueno> {
     final mias = widget.vet.citas
         .where((c) => c.dueno.toLowerCase() == _dueno!.toLowerCase())
         .toList()
-      ..sort((a, b) => a.inicio.compareTo(b.inicio));
+      ..sort((a, b) {
+        final porFecha = a.fecha.compareTo(b.fecha);
+        return porFecha != 0 ? porFecha : a.inicio.compareTo(b.inicio);
+      });
 
     if (mias.isEmpty) {
       return const Center(
@@ -351,36 +455,51 @@ class _PantallaDuenoState extends State<PantallaDueno> {
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.all(16),
             decoration: caja(borde: cita.urgencia ? coral : null),
-            child: Row(
+            child: Column(
               children: [
-                Text(
-                  formatoHora(cita.inicio),
-                  style: const TextStyle(
-                    fontSize: 22,
-                    color: verde,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        cita.mascota,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                Row(
+                  children: [
+                    Text(
+                      formatoHora(cita.inicio),
+                      style: const TextStyle(
+                        fontSize: 22,
+                        color: verde,
+                        fontWeight: FontWeight.bold,
                       ),
-                      Text(
-                        cita.servicios.map((s) => s.nombre).join(', '),
-                        style: const TextStyle(color: textoSuave),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            cita.mascota,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(formatoFecha(cita.fecha)),
+                          Text(
+                            cita.servicios.map((s) => s.nombre).join(', '),
+                            style: const TextStyle(color: textoSuave),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
+                    Text(
+                      cita.atendida ? 'Atendida' : 'Pendiente',
+                      style: TextStyle(color: cita.atendida ? verde : textoSuave),
+                    ),
+                  ],
+                ),
+                if (!cita.atendida)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(foregroundColor: coral),
+                      onPressed: () => _cancelar(cita),
+                      icon: const Icon(Icons.close),
+                      label: const Text('Cancelar cita'),
+                    ),
                   ),
-                ),
-                Text(
-                  cita.atendida ? 'Atendida' : 'Pendiente',
-                  style: TextStyle(color: cita.atendida ? verde : textoSuave),
-                ),
               ],
             ),
           ),
